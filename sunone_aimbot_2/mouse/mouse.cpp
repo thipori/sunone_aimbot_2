@@ -590,29 +590,9 @@ void MouseThread::sendMovementToDriver(int dx, int dy, std::uint64_t generation)
     }
 }
 
-void MouseThread::sendMovementToDriverQuiet(int dx, int dy)
-{
-    if (dx == 0 && dy == 0)
-    {
-        return;
-    }
-
-    // No generation check and no motion-compensation recording: used by injected
-    // effects (jitter aim) so they are not fed back into the aim target.
-    std::lock_guard<std::mutex> lock(inputDevicesMutex);
-    if (workerStop || !mouseInput)
-        return;
-    mouseInput->move(dx, dy);
-}
-
 void MouseThread::moveRelative(int dx, int dy)
 {
     sendMovementToDriver(dx, dy, detectionGeneration);
-}
-
-void MouseThread::moveRelativeQuiet(int dx, int dy)
-{
-    sendMovementToDriverQuiet(dx, dy);
 }
 
 std::pair<double, double> MouseThread::calc_movement(double tx, double ty)
@@ -707,7 +687,6 @@ void MouseThread::moveMousePivot(
     std::chrono::steady_clock::time_point observationTime)
 {
     std::lock_guard lg(input_method_mutex);
-
     if (observationTime.time_since_epoch().count() != 0)
     {
         auto cameraDelta = getMotionCompensationSince(observationTime);
@@ -719,10 +698,6 @@ void MouseThread::moveMousePivot(
     auto mv = calc_movement(predicted.first, predicted.second);
     int mx = static_cast<int>(mv.first);
     int my = static_cast<int>(mv.second);
-
-    last_aim_move_counts.store(
-        std::hypot(static_cast<double>(mx), static_cast<double>(my)),
-        std::memory_order_relaxed);
 
     if (mx == 0 && my == 0)
     {

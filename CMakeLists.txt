@@ -254,7 +254,6 @@ set(AIMBOT_SOURCES
     "${SRC_DIR}/keyboard/keyboard_listener.cpp"
     "${SRC_DIR}/keyboard/keycodes.cpp"
     "${SRC_DIR}/mem/cpu_affinity_manager.cpp"
-    "${SRC_DIR}/movement/jitter_aim.cpp"
     "${SRC_DIR}/modules/makcu/src/makcu.cpp"
     "${SRC_DIR}/modules/makcu/src/serialport.cpp"
     "${SRC_DIR}/mouse/ghub.cpp"
@@ -359,7 +358,6 @@ target_include_directories(ai PRIVATE
     "${SRC_DIR}/keyboard"
     "${SRC_DIR}/include"
     "${SRC_DIR}/mem"
-    "${SRC_DIR}/movement"
     "${SRC_DIR}/mouse"
     "${SRC_DIR}/overlay"
     "${SRC_DIR}/scr"
@@ -568,7 +566,7 @@ if(BUILD_TESTING)
         "${SRC_DIR}/mouse"
         "${AIMBOT_OPENCV_INCLUDE_DIR}"
     )
-    target_compile_definitions(input_runtime_tests PRIVATE UNICODE _UNICODE _CONSOLE AIMBOT_TEST_NO_JITTER)
+    target_compile_definitions(input_runtime_tests PRIVATE UNICODE _UNICODE _CONSOLE)
     target_link_libraries(input_runtime_tests PRIVATE "${AIMBOT_OPENCV_LIBRARY}")
     if(MSVC)
         set_target_properties(input_runtime_tests PROPERTIES
