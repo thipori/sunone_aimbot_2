@@ -10,7 +10,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        std::cout << "Usage: moonlight_stream_probe <host> [appId] [seconds]\n";
+        std::cout << "Usage: moonlight_stream_probe <host> [appId] [seconds] [fps] [resume|nodecode|hevc]\n";
         return 1;
     }
 
@@ -19,8 +19,25 @@ int main(int argc, char** argv)
     if (argc >= 3)
         settings.appId = std::atoi(argv[2]);
     const int seconds = argc >= 4 ? std::max(1, std::atoi(argv[3])) : 10;
+    if (argc >= 5)
+        settings.streamFps = std::max(1, std::atoi(argv[4]));
+    if (argc >= 6)
+    {
+        settings.forceResume = std::string(argv[5]) == "resume";
+        settings.skipDecode = std::string(argv[5]) == "nodecode";
+        if (std::string(argv[5]) == "hevc")
+            settings.videoFormat = VIDEO_FORMAT_H265;
+    }
 
     MoonlightCapture capture(settings, 320, 320);
+    if (settings.skipDecode)
+    {
+        std::this_thread::sleep_for(std::chrono::seconds(seconds));
+        std::cout << "Connection-isolation status: " << capture.status() << std::endl;
+        const bool failed = capture.status() == "Error";
+        capture.stop();
+        return failed ? 4 : 0;
+    }
     const auto start = std::chrono::steady_clock::now();
     std::string lastStatus;
     bool verifiedFrame = false;

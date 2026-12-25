@@ -27,6 +27,15 @@ public:
     int virtual_camera_width;
     int virtual_camera_heigth;
 
+    // Embedded Moonlight capture
+    std::string moonlight_host;
+    int moonlight_app_id;
+    int moonlight_width;
+    int moonlight_height;
+    int moonlight_fps;
+    int moonlight_bitrate;
+    int moonlight_video_format;
+
     // Target
     bool disable_headshot;
     float body_y_offset;

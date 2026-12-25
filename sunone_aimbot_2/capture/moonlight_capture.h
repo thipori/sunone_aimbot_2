@@ -13,10 +13,13 @@ struct MoonlightCaptureSettings
 {
     std::string hostAddress;
     int appId = 0; // 0 = resume current app or choose the first advertised app
-    int streamWidth = 1920;
-    int streamHeight = 1080;
+    int streamWidth = 2560;
+    int streamHeight = 1440;
     int streamFps = 200;
-    int bitrateKbps = 20000;
+    int bitrateKbps = 92000;
+    bool forceResume = false;
+    bool skipDecode = false; // Connection-isolation diagnostic only
+    int videoFormat = VIDEO_FORMAT_H264;
 };
 
 class MoonlightCapture : public IScreenCapture

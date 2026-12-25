@@ -70,6 +70,14 @@ bool Config::loadConfig(const std::string& filename)
         virtual_camera_width = 1920;
         virtual_camera_heigth = 1080;
 
+        moonlight_host = "10.0.0.99";
+        moonlight_app_id = 881448767;
+        moonlight_width = 2560;
+        moonlight_height = 1440;
+        moonlight_fps = 200;
+        moonlight_bitrate = 92000;
+        moonlight_video_format = 256; // VIDEO_FORMAT_H265
+
         // Target
         disable_headshot = false;
         body_y_offset = 0.15f;
@@ -397,6 +405,14 @@ bool Config::loadConfig(const std::string& filename)
     virtual_camera_width = get_long("virtual_camera_width", 1920);
     virtual_camera_heigth = get_long("virtual_camera_heigth", 1080);
 
+    moonlight_host = get_string("moonlight_host", "10.0.0.99");
+    moonlight_app_id = (int)get_long("moonlight_app_id", 881448767);
+    moonlight_width = (int)get_long("moonlight_width", 2560);
+    moonlight_height = (int)get_long("moonlight_height", 1440);
+    moonlight_fps = (int)get_long("moonlight_fps", 200);
+    moonlight_bitrate = (int)get_long("moonlight_bitrate", 92000);
+    moonlight_video_format = (int)get_long("moonlight_video_format", 256);
+
     // Target
     disable_headshot = get_bool("disable_headshot", false);
     body_y_offset = (float)get_double("body_y_offset", 0.15);
@@ -681,7 +697,16 @@ bool Config::saveConfig(const std::string& filename)
         << "capture_cursor = " << (capture_cursor ? "true" : "false") << "\n"
         << "virtual_camera_name = " << virtual_camera_name << "\n"
         << "virtual_camera_width = " << virtual_camera_width << "\n"
-        << "virtual_camera_heigth = " << virtual_camera_heigth << "\n\n";
+        << "virtual_camera_heigth = " << virtual_camera_heigth << "\n\n"
+
+        << "# Embedded Moonlight\n"
+        << "moonlight_host = " << moonlight_host << "\n"
+        << "moonlight_app_id = " << moonlight_app_id << "\n"
+        << "moonlight_width = " << moonlight_width << "\n"
+        << "moonlight_height = " << moonlight_height << "\n"
+        << "moonlight_fps = " << moonlight_fps << "\n"
+        << "moonlight_bitrate = " << moonlight_bitrate << "\n"
+        << "moonlight_video_format = " << moonlight_video_format << "\n\n";
 
     // Target
     file << "# Target\n"

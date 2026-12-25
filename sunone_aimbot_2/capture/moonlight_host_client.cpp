@@ -626,7 +626,7 @@ std::string MoonlightHostClient::startApp(
     std::ostringstream arguments;
     arguments << "appid=" << appId
         << "&mode=" << streamConfig->width << 'x' << streamConfig->height << 'x' << streamConfig->fps
-        << "&additionalStates=1&sops=0"
+        << "&additionalStates=1&sops=1"
         << "&rikey=";
     for (unsigned char c : streamConfig->remoteInputAesKey)
         arguments << std::hex << std::uppercase << std::setw(2) << std::setfill('0') << static_cast<unsigned>(c);

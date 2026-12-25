@@ -4,7 +4,12 @@
 #include <Windows.h>
 
 #include <string.h>
+#include <cstdio>
 #include <algorithm>
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include <imgui/imgui.h>
@@ -19,6 +24,69 @@
 #include "overlay.h"
 #include "overlay/config_dirty.h"
 #include "overlay/ui_sections.h"
+
+#ifdef AIMBOT_ENABLE_MOONLIGHT
+#include "moonlight_host_client.h"
+
+struct MoonlightUiState
+{
+    std::mutex mutex;
+    std::atomic<bool> busy{ false };
+    std::string status = "Not queried";
+    std::string hostname;
+    bool paired = false;
+    std::vector<MoonlightApp> apps;
+};
+
+static std::shared_ptr<MoonlightUiState> moonlightUi = std::make_shared<MoonlightUiState>();
+static char moonlight_host_buf[128] = "";
+static char moonlight_pin_buf[5] = "";
+static bool moonlight_ui_initialized = false;
+
+static void startMoonlightWork(bool pairing)
+{
+    if (moonlightUi->busy.exchange(true))
+        return;
+
+    const std::string host = config.moonlight_host;
+    const std::string pin = moonlight_pin_buf;
+    {
+        std::lock_guard<std::mutex> lock(moonlightUi->mutex);
+        moonlightUi->status = pairing ? "Pairing..." : "Refreshing...";
+    }
+    std::thread([host, pin, pairing]() {
+        try
+        {
+            MoonlightHostClient client(host);
+            if (pairing)
+            {
+                const int status = client.pair(pin);
+                if (status != LI_PS_OK)
+                    throw std::runtime_error(client.lastError().empty()
+                        ? MoonlightHostClient::pairingStatusText(status)
+                        : client.lastError());
+            }
+
+            const auto info = client.getServerInfo();
+            std::vector<MoonlightApp> apps;
+            if (info.paired)
+                apps = client.getAppList();
+
+            std::lock_guard<std::mutex> lock(moonlightUi->mutex);
+            moonlightUi->hostname = info.hostname;
+            moonlightUi->paired = info.paired;
+            moonlightUi->apps = std::move(apps);
+            moonlightUi->status = info.paired ? "Paired" : "Not paired";
+        }
+        catch (const std::exception& e)
+        {
+            std::lock_guard<std::mutex> lock(moonlightUi->mutex);
+            moonlightUi->status = e.what();
+        }
+        moonlightUi->busy.store(false);
+    }).detach();
+}
+#endif
 
 bool disable_winrt_futures = checkwin1903();
 int monitors = get_active_monitors();
@@ -148,7 +216,8 @@ void draw_capture_settings()
 #ifdef USE_CUDA
         if (config.backend == "TRT")
         {
-            const bool cudaCaptureAvailable = (config.capture_method == "duplication_api");
+            const bool cudaCaptureAvailable =
+                (config.capture_method == "duplication_api" || config.capture_method == "moonlight");
             if (!cudaCaptureAvailable)
             {
                 ImGui::BeginDisabled();
@@ -166,12 +235,12 @@ void draw_capture_settings()
             if (!cudaCaptureAvailable)
             {
                 ImGui::EndDisabled();
-                OverlayUI::TextRow("Available only with duplication_api.", IM_COL32(188, 188, 188, 255));
+                OverlayUI::TextRow("Available with duplication_api or Moonlight.", IM_COL32(188, 188, 188, 255));
             }
         }
 #endif
 
-        std::vector<std::string> captureMethodOptions = { "duplication_api", "winrt", "virtual_camera", "udp_capture" };
+        std::vector<std::string> captureMethodOptions = { "duplication_api", "winrt", "moonlight", "virtual_camera", "udp_capture" };
         std::vector<const char*> captureMethodItems;
 
         for (const auto& option : captureMethodOptions)
@@ -204,6 +273,176 @@ void draw_capture_settings()
     }
 
     draw_capture_preview();
+
+#ifdef AIMBOT_ENABLE_MOONLIGHT
+    if (config.capture_method == "moonlight")
+    {
+        if (OverlayUI::BeginSection("Moonlight", "capture_section_moonlight"))
+        {
+            if (!moonlight_ui_initialized)
+            {
+                std::snprintf(moonlight_host_buf, sizeof(moonlight_host_buf), "%s", config.moonlight_host.c_str());
+                moonlight_ui_initialized = true;
+            }
+
+            std::string uiStatus;
+            std::string hostname;
+            bool paired = false;
+            std::vector<MoonlightApp> apps;
+            {
+                std::lock_guard<std::mutex> lock(moonlightUi->mutex);
+                uiStatus = moonlightUi->status;
+                hostname = moonlightUi->hostname;
+                paired = moonlightUi->paired;
+                apps = moonlightUi->apps;
+            }
+            const bool busy = moonlightUi->busy.load();
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Host address");
+                if (ImGui::InputText("##value", moonlight_host_buf, IM_ARRAYSIZE(moonlight_host_buf)))
+                {
+                    config.moonlight_host = moonlight_host_buf;
+                    OverlayConfig_MarkDirty();
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                    capture_method_changed.store(true);
+                OverlayUI::EndSettingRow(row);
+            }
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Host/app refresh");
+                if (busy)
+                    ImGui::BeginDisabled();
+                if (ImGui::Button("Refresh", ImVec2(row.controlWidth, 0.0f)))
+                    startMoonlightWork(false);
+                if (busy)
+                    ImGui::EndDisabled();
+                OverlayUI::EndSettingRow(row);
+            }
+
+            std::string appPreview = "App " + std::to_string(config.moonlight_app_id);
+            for (const auto& app : apps)
+                if (app.id == config.moonlight_app_id)
+                    appPreview = app.title + " (" + std::to_string(app.id) + ")";
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Application");
+                if (ImGui::BeginCombo("##value", appPreview.c_str()))
+                {
+                    for (const auto& app : apps)
+                    {
+                        const std::string label = app.title + " (" + std::to_string(app.id) + ")";
+                        if (ImGui::Selectable(label.c_str(), app.id == config.moonlight_app_id))
+                        {
+                            config.moonlight_app_id = app.id;
+                            OverlayConfig_MarkDirty();
+                            capture_method_changed.store(true);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Manual app ID");
+                if (ImGui::InputInt("##value", &config.moonlight_app_id))
+                {
+                    OverlayConfig_MarkDirty();
+                }
+                if (ImGui::IsItemDeactivatedAfterEdit())
+                    capture_method_changed.store(true);
+                OverlayUI::EndSettingRow(row);
+            }
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Pairing PIN");
+                ImGui::InputText("##value", moonlight_pin_buf, IM_ARRAYSIZE(moonlight_pin_buf),
+                    ImGuiInputTextFlags_CharsDecimal);
+                OverlayUI::EndSettingRow(row);
+            }
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Pair host");
+                if (busy)
+                    ImGui::BeginDisabled();
+                if (ImGui::Button("Pair", ImVec2(row.controlWidth, 0.0f)))
+                {
+                    if (std::strlen(moonlight_pin_buf) == 4)
+                        startMoonlightWork(true);
+                    else
+                        moonlightUi->status = "Enter a four-digit PIN first";
+                }
+                if (busy)
+                    ImGui::EndDisabled();
+                OverlayUI::EndSettingRow(row);
+            }
+
+            if (!hostname.empty())
+                OverlayUI::TextRow(("Host: " + hostname).c_str());
+            OverlayUI::TextRow(("Status: " + uiStatus + (paired ? " (paired)" : "")).c_str());
+            if (busy)
+                OverlayUI::TextRow("Working in the background...");
+
+            int codecIndex = 1;
+            if (config.moonlight_video_format == VIDEO_FORMAT_H264)
+                codecIndex = 0;
+            else if (config.moonlight_video_format == VIDEO_FORMAT_AV1_MAIN8)
+                codecIndex = 2;
+            {
+                const auto row = OverlayUI::BeginSettingRow("Codec");
+                if (ImGui::Combo("##value", &codecIndex, "H.264\0HEVC (H.265)\0AV1\0"))
+                {
+                    config.moonlight_video_format = codecIndex == 0 ? VIDEO_FORMAT_H264
+                        : codecIndex == 1 ? VIDEO_FORMAT_H265 : VIDEO_FORMAT_AV1_MAIN8;
+                    OverlayConfig_MarkDirty();
+                    capture_method_changed.store(true);
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+
+            {
+                const auto row = OverlayUI::BeginSettingRow("Stream width");
+                if (ImGui::SliderInt("##value", &config.moonlight_width, 640, 7680))
+                {
+                    OverlayConfig_MarkDirty();
+                    capture_method_changed.store(true);
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+            {
+                const auto row = OverlayUI::BeginSettingRow("Stream height");
+                if (ImGui::SliderInt("##value", &config.moonlight_height, 360, 4320))
+                {
+                    OverlayConfig_MarkDirty();
+                    capture_method_changed.store(true);
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+            {
+                const auto row = OverlayUI::BeginSettingRow("Stream FPS");
+                if (ImGui::SliderInt("##value", &config.moonlight_fps, 30, 360))
+                {
+                    OverlayConfig_MarkDirty();
+                    capture_method_changed.store(true);
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+            {
+                const auto row = OverlayUI::BeginSettingRow("Bitrate (Kbps)");
+                if (ImGui::SliderInt("##value", &config.moonlight_bitrate, 1000, 200000))
+                {
+                    OverlayConfig_MarkDirty();
+                    capture_method_changed.store(true);
+                }
+                OverlayUI::EndSettingRow(row);
+            }
+
+            OverlayUI::EndSection();
+        }
+    }
+#endif
 
     if (config.capture_method == "winrt")
     {

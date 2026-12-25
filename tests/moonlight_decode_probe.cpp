@@ -19,13 +19,16 @@ const unsigned char kH264TestFrame[] = {
 
 int main()
 {
+    std::cout << "Moonlight decode probe starting" << std::endl;
     MoonlightGpuDecoder decoder;
+    std::cout << "Decoder object constructed" << std::endl;
     if (!decoder.initialize(VIDEO_FORMAT_H264, 1280, 720, 60, 320, 320))
     {
         std::cerr << "Initialization failed: " << decoder.lastError() << std::endl;
         return 1;
     }
 
+    std::cout << "Decoder initialized" << std::endl;
     LENTRY entry{};
     entry.data = reinterpret_cast<char*>(const_cast<unsigned char*>(kH264TestFrame));
     entry.length = static_cast<int>(sizeof(kH264TestFrame));

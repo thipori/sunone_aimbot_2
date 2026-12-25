@@ -492,6 +492,7 @@ if(NOT AIMBOT_USE_CUDA)
 endif()
 
 if(AIMBOT_ENABLE_MOONLIGHT)
+    target_compile_definitions(ai PRIVATE AIMBOT_ENABLE_MOONLIGHT)
     target_include_directories(ai PRIVATE "${_moonlight_include_dir}")
     target_link_libraries(ai PRIVATE moonlight-common-c ${_moonlight_ffmpeg_libraries})
 endif()

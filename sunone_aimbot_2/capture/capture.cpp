@@ -26,6 +26,9 @@
 #include "depth/depth_anything_trt.h"
 #include "depth/depth_mask.h"
 #include "tensorrt/nvinf.h"
+#ifdef AIMBOT_ENABLE_MOONLIGHT
+#include "moonlight_capture.h"
+#endif
 #endif
 #include "sunone_aimbot_2.h"
 #include "keycodes.h"
@@ -128,6 +131,13 @@ struct CaptureThreadConfig
     int depth_mask_expand = 0;
     bool depth_mask_invert = false;
     bool capture_use_cuda = true;
+    std::string moonlight_host;
+    int moonlight_app_id = 0;
+    int moonlight_width = 2560;
+    int moonlight_height = 1440;
+    int moonlight_fps = 200;
+    int moonlight_bitrate = 92000;
+    int moonlight_video_format = 256;
 #endif
 };
 
@@ -164,6 +174,13 @@ CaptureThreadConfig SnapshotCaptureConfig()
     snapshot.depth_mask_expand = config.depth_mask_expand;
     snapshot.depth_mask_invert = config.depth_mask_invert;
     snapshot.capture_use_cuda = config.capture_use_cuda;
+    snapshot.moonlight_host = config.moonlight_host;
+    snapshot.moonlight_app_id = config.moonlight_app_id;
+    snapshot.moonlight_width = config.moonlight_width;
+    snapshot.moonlight_height = config.moonlight_height;
+    snapshot.moonlight_fps = config.moonlight_fps;
+    snapshot.moonlight_bitrate = config.moonlight_bitrate;
+    snapshot.moonlight_video_format = config.moonlight_video_format;
 #endif
     return snapshot;
 }
@@ -274,7 +291,7 @@ void MaybeLogCudaCaptureDiagnostics(CudaCaptureDiagnostics& diag, const CaptureT
 
 std::string NormalizeCaptureMethod(const std::string& method)
 {
-    if (method == "duplication_api" || method == "winrt" || method == "virtual_camera" || method == "udp_capture")
+    if (method == "duplication_api" || method == "winrt" || method == "virtual_camera" || method == "udp_capture" || method == "moonlight")
         return method;
     return "duplication_api";
 }
@@ -495,6 +512,36 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                         return nullptr;
                     return capture;
                 }
+
+#if defined(USE_CUDA) && defined(AIMBOT_ENABLE_MOONLIGHT)
+                if (method == "moonlight")
+                {
+                    if (cfg.backend != "TRT" || !cfg.capture_use_cuda)
+                    {
+                        std::cerr << "[Capture] Moonlight requires the TRT direct-CUDA path; CPU fallback is disabled." << std::endl;
+                        return nullptr;
+                    }
+
+                    MoonlightCaptureSettings settings;
+                    settings.hostAddress = cfg.moonlight_host;
+                    settings.appId = cfg.moonlight_app_id;
+                    settings.streamWidth = cfg.moonlight_width;
+                    settings.streamHeight = cfg.moonlight_height;
+                    settings.streamFps = cfg.moonlight_fps;
+                    settings.bitrateKbps = cfg.moonlight_bitrate;
+                    settings.videoFormat = cfg.moonlight_video_format;
+                    auto capture = std::make_unique<MoonlightCapture>(settings, width, height);
+                    if (!capture->isInitialized())
+                        return nullptr;
+                    return capture;
+                }
+#else
+                if (method == "moonlight")
+                {
+                    std::cerr << "[Capture] Moonlight support is not available in this build." << std::endl;
+                    return nullptr;
+                }
+#endif
 
                 if (method == "winrt")
                 {
@@ -815,7 +862,8 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
             const bool depthMaskEnabled = currentCfg.depth_inference_enabled && currentCfg.depth_mask_enabled;
             const bool preferGpuCapturePath =
                 currentCfg.backend == "TRT" &&
-                NormalizeCaptureMethod(currentCfg.capture_method) == "duplication_api" &&
+                (NormalizeCaptureMethod(currentCfg.capture_method) == "duplication_api" ||
+                 NormalizeCaptureMethod(currentCfg.capture_method) == "moonlight") &&
                 currentCfg.capture_use_cuda &&
                 !depthMaskEnabled;
 
@@ -824,10 +872,51 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
 
             if (preferGpuCapturePath)
             {
+                cv::cuda::GpuMat screenshotGpu;
+#ifdef AIMBOT_ENABLE_MOONLIGHT
+                if (NormalizeCaptureMethod(currentCfg.capture_method) == "moonlight")
+                {
+                    auto* moonlightCapture = dynamic_cast<MoonlightCapture*>(capturer.get());
+                    if (moonlightCapture)
+                    {
+                        cudaDiag.gpuAttempts++;
+                        captureGpuAttemptsTotal.fetch_add(1, std::memory_order_relaxed);
+                        MoonlightGpuFrame moonlightFrame;
+                        if (moonlightCapture->GetNextFrameGpu(moonlightFrame))
+                        {
+                            screenshotGpu = moonlightFrame.bgra;
+                            frameTimestamp = std::chrono::steady_clock::now();
+                            trt_detector.processFrameGpu(screenshotGpu, frameTimestamp, moonlightFrame.owner);
+                            CountGpuCaptureStatus(cudaDiag, GpuCaptureStatus::Captured);
+                            captureGpuCapturedTotal.fetch_add(1, std::memory_order_relaxed);
+                            cudaDiag.gpuSubmitted++;
+                            frameSubmittedToDetector = true;
+
+                            if (needCpuCopyFromGpu)
+                            {
+                                screenshotGpu.download(screenshotCpu);
+                                cudaDiag.gpuCpuCopies++;
+                            }
+                        }
+                        else
+                        {
+                            // Never silently fall back to CPU capture for Moonlight.
+                            skipCpuFallbackThisFrame = true;
+                            keepCaptureAliveThisFrame = moonlightCapture->isConnected() ||
+                                moonlightCapture->lastError().empty();
+                        }
+                    }
+                    else
+                    {
+                        skipCpuFallbackThisFrame = true;
+                    }
+                }
+                else
+#endif
+                {
                 auto* duplicationCapture = dynamic_cast<DuplicationAPIScreenCapture*>(capturer.get());
                 if (duplicationCapture)
                 {
-                    cv::cuda::GpuMat screenshotGpu;
                     GpuCaptureStatus gpuStatus = GpuCaptureStatus::NotReady;
                     uint32_t accumulatedFrames = 0;
                     DdaCaptureFrameInfo ddaFrameInfo;
@@ -895,6 +984,7 @@ void captureThread(int CAPTURE_WIDTH, int CAPTURE_HEIGHT)
                 {
                     cudaDiag.gpuAttempts++;
                     CountGpuCaptureStatus(cudaDiag, GpuCaptureStatus::NotReady);
+                }
                 }
             }
 #endif

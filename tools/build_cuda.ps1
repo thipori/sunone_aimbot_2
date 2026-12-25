@@ -187,7 +187,8 @@ try {
         "-DAIMBOT_USE_CUDA=ON",
         "-DAIMBOT_TENSORRT_ROOT=$(ConvertTo-CMakePath $resolution.TensorRtRoot)",
         "-DCMAKE_CUDA_FLAGS=--allow-unsupported-compiler",
-        "-DCUDA_NVCC_FLAGS=--allow-unsupported-compiler"
+        "-DCUDA_NVCC_FLAGS=--allow-unsupported-compiler",
+        "-DCMAKE_CUDA_ARCHITECTURES=$($resolution.CudaArchBin -replace '\.','')"
     )
     if ($resolution.CudnnRoot) {
         $cmakeArgs += "-DAIMBOT_CUDNN_ROOT=$(ConvertTo-CMakePath $resolution.CudnnRoot)"

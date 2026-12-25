@@ -78,6 +78,11 @@ struct MoonlightCapture::Impl
         self->setState(
             "Negotiated " + std::to_string(width) + "x" + std::to_string(height) +
             " @ " + std::to_string(redrawRate) + " FPS (format " + std::to_string(videoFormat) + ")");
+        if (self->settings.skipDecode)
+        {
+            self->owner->SetSourceDimensions(width, height);
+            return 0;
+        }
         if (!self->decoder.initialize(
             videoFormat, width, height, redrawRate, self->cropWidth, self->cropHeight))
         {
@@ -204,7 +209,7 @@ struct MoonlightCapture::Impl
             streamConfig.packetSize = 1392;
             streamConfig.streamingRemotely = STREAM_CFG_LOCAL;
             streamConfig.audioConfiguration = AUDIO_CONFIGURATION_STEREO;
-            streamConfig.supportedVideoFormats = VIDEO_FORMAT_H264;
+            streamConfig.supportedVideoFormats = settings.videoFormat;
             streamConfig.colorSpace = COLORSPACE_REC_709;
             streamConfig.colorRange = COLOR_RANGE_LIMITED;
             streamConfig.encryptionFlags = ENCFLG_ALL;
@@ -214,7 +219,8 @@ struct MoonlightCapture::Impl
                 throw std::runtime_error("Failed to generate remote-input encryption keys");
 
             setState("Launching app " + std::to_string(appId));
-            std::string rtspUrl = client.startApp(appId, info.currentGameId, &streamConfig);
+            std::string rtspUrl = client.startApp(
+                appId, settings.forceResume ? appId : info.currentGameId, &streamConfig);
 
             SERVER_INFORMATION hostInfo;
             LiInitializeServerInformation(&hostInfo);
@@ -257,8 +263,11 @@ struct MoonlightCapture::Impl
             }
 
             startSucceeded.store(true);
-            connected.store(true);
-            setState("Streaming");
+            if (!connectionTerminated.load())
+            {
+                connected.store(true);
+                setState("Streaming");
+            }
             while (!stopRequested.load() && !connectionTerminated.load())
                 std::this_thread::sleep_for(std::chrono::milliseconds(25));
 
