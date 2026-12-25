@@ -1,0 +1,3 @@
+[submodule "sunone_aimbot_2/modules/moonlight-common-c"]
+	path = sunone_aimbot_2/modules/moonlight-common-c
+	url = https://github.com/moonlight-stream/moonlight-common-c.git

@@ -20,6 +20,10 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(AIMBOT_USE_CUDA "Enable CUDA backend (USE_CUDA)" OFF)
 option(AIMBOT_COPY_RUNTIME_DLLS "Copy required runtime DLLs next to ai.exe after build" ON)
+option(AIMBOT_ENABLE_MOONLIGHT "Enable embedded Moonlight capture (requires CUDA)" ${AIMBOT_USE_CUDA})
+set(AIMBOT_MOONLIGHT_DEPS_ROOT
+    "${CMAKE_SOURCE_DIR}/sunone_aimbot_2/modules/moonlight-deps/windows"
+    CACHE PATH "Path to Moonlight Windows x64 FFmpeg/OpenSSL/Expat dependencies")
 
 if(AIMBOT_USE_CUDA)
     unset(AIMBOT_PACKAGES_DIR CACHE)
@@ -235,6 +239,45 @@ endif()
 
 set(SRC_DIR "${CMAKE_SOURCE_DIR}/sunone_aimbot_2")
 
+if(AIMBOT_ENABLE_MOONLIGHT)
+    if(NOT AIMBOT_USE_CUDA)
+        message(FATAL_ERROR "Embedded Moonlight currently requires AIMBOT_USE_CUDA=ON")
+    endif()
+
+    set(_moonlight_common_dir "${SRC_DIR}/modules/moonlight-common-c")
+    set(_moonlight_include_dir "${AIMBOT_MOONLIGHT_DEPS_ROOT}/include/x64")
+    set(_moonlight_library_dir "${AIMBOT_MOONLIGHT_DEPS_ROOT}/lib/x64")
+    aimbot_require_file("${_moonlight_common_dir}/CMakeLists.txt"
+        "moonlight-common-c submodule (run git submodule update --init --recursive)")
+    aimbot_require_file("${_moonlight_include_dir}/openssl/ssl.h" "Moonlight OpenSSL headers")
+    aimbot_require_file("${_moonlight_include_dir}/expat.h" "Moonlight Expat headers")
+    aimbot_require_file("${_moonlight_library_dir}/libssl.lib" "Moonlight OpenSSL SSL library")
+    aimbot_require_file("${_moonlight_library_dir}/libcrypto.lib" "Moonlight OpenSSL crypto library")
+    aimbot_require_file("${_moonlight_library_dir}/libexpat.lib" "Moonlight Expat library")
+
+    # Moonlight's prebuilt package uses lib*.lib names. Point CMake's find
+    # modules at those exact files instead of accidentally finding another
+    # system OpenSSL/Expat installation.
+    set(OPENSSL_INCLUDE_DIR "${_moonlight_include_dir}" CACHE PATH "Moonlight OpenSSL include directory" FORCE)
+    set(OPENSSL_SSL_LIBRARY "${_moonlight_library_dir}/libssl.lib" CACHE FILEPATH "Moonlight OpenSSL SSL library" FORCE)
+    set(OPENSSL_CRYPTO_LIBRARY "${_moonlight_library_dir}/libcrypto.lib" CACHE FILEPATH "Moonlight OpenSSL crypto library" FORCE)
+    set(EXPAT_INCLUDE_DIR "${_moonlight_include_dir}" CACHE PATH "Moonlight Expat include directory" FORCE)
+    set(EXPAT_LIBRARY "${_moonlight_library_dir}/libexpat.lib" CACHE FILEPATH "Moonlight Expat library" FORCE)
+    # CMake's MSVC FindOpenSSL branch recomputes OPENSSL_*_LIBRARY from these
+    # legacy release/debug variables. Seed both configurations explicitly.
+    set(LIB_EAY_RELEASE "${OPENSSL_CRYPTO_LIBRARY}" CACHE FILEPATH "Moonlight OpenSSL release crypto library" FORCE)
+    set(LIB_EAY_DEBUG "${OPENSSL_CRYPTO_LIBRARY}" CACHE FILEPATH "Moonlight OpenSSL debug crypto library" FORCE)
+    set(SSL_EAY_RELEASE "${OPENSSL_SSL_LIBRARY}" CACHE FILEPATH "Moonlight OpenSSL release SSL library" FORCE)
+    set(SSL_EAY_DEBUG "${OPENSSL_SSL_LIBRARY}" CACHE FILEPATH "Moonlight OpenSSL debug SSL library" FORCE)
+
+    # Static common-c/enet keeps protocol code inside ai.exe. The corresponding
+    # GPL source revisions are pinned by git submodules.
+    set(_aimbot_saved_build_shared_libs "${BUILD_SHARED_LIBS}")
+    set(BUILD_SHARED_LIBS OFF)
+    add_subdirectory("${_moonlight_common_dir}" "${CMAKE_BINARY_DIR}/moonlight-common-c" EXCLUDE_FROM_ALL)
+    set(BUILD_SHARED_LIBS "${_aimbot_saved_build_shared_libs}")
+endif()
+
 set(AIMBOT_SOURCES
     "${SRC_DIR}/benchmarks/provider_benchmark.cpp"
     "${SRC_DIR}/capture/capture.cpp"
@@ -427,6 +470,10 @@ if(NOT AIMBOT_USE_CUDA)
     target_include_directories(ai PRIVATE "${AIMBOT_ONNXRUNTIME_DIR}/build/native/include")
 endif()
 
+if(AIMBOT_ENABLE_MOONLIGHT)
+    target_link_libraries(ai PRIVATE moonlight-common-c)
+endif()
+
 target_link_libraries(ai PRIVATE
     serial_embedded
     "${AIMBOT_OPENCV_LIBRARY}"
@@ -480,6 +527,19 @@ if(AIMBOT_COPY_RUNTIME_DLLS)
     aimbot_copy_if_exists(ai "${AIMBOT_OPENCV_DLL}")
     aimbot_copy_if_exists(ai "${AIMBOT_GHUB_MOUSE_DLL}")
     aimbot_copy_if_exists(ai "${AIMBOT_RZCTL_DLL}")
+
+    if(AIMBOT_ENABLE_MOONLIGHT)
+        foreach(_moonlight_runtime_dll IN ITEMS
+            libssl-3-x64.dll
+            libcrypto-3-x64.dll
+            libexpat.dll
+            avcodec-63.dll
+            avutil-61.dll
+            swscale-10.dll
+            dav1d.dll)
+            aimbot_copy_if_exists(ai "${AIMBOT_MOONLIGHT_DEPS_ROOT}/lib/x64/${_moonlight_runtime_dll}")
+        endforeach()
+    endif()
 
     if(NOT AIMBOT_USE_CUDA)
         aimbot_copy_if_exists(ai "${AIMBOT_ONNXRUNTIME_DIR}/runtimes/win-x64/native/onnxruntime.dll")
