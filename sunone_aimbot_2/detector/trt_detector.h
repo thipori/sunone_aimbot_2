@@ -32,7 +32,8 @@ public:
         std::chrono::steady_clock::time_point frameTimestamp = {});
     void processFrameGpu(
         const cv::cuda::GpuMat& frame,
-        std::chrono::steady_clock::time_point frameTimestamp = {});
+        std::chrono::steady_clock::time_point frameTimestamp = {},
+        std::shared_ptr<void> frameOwner = {});
     void inferenceThread();
     void requestStop();
     bool isInitialized() const;
@@ -75,6 +76,9 @@ private:
     cv::Mat currentFrame;
     cv::Mat currentSourceFrame;
     cv::cuda::GpuMat currentFrameGpu;
+    // Optional owner for capture resources referenced by currentFrameGpu.
+    // Kept until the inference iteration finishes using the shallow GpuMat.
+    std::shared_ptr<void> currentFrameGpuOwner;
     std::chrono::steady_clock::time_point currentFrameTimestamp{};
     std::uint64_t currentFrameGeneration = 0;
     bool frameReady;

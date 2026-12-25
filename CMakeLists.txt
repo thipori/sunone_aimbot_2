@@ -283,6 +283,13 @@ if(AIMBOT_ENABLE_MOONLIGHT)
     set(BUILD_SHARED_LIBS OFF)
     add_subdirectory("${_moonlight_common_dir}" "${CMAKE_BINARY_DIR}/moonlight-common-c" EXCLUDE_FROM_ALL)
     set(BUILD_SHARED_LIBS "${_aimbot_saved_build_shared_libs}")
+    if(MSVC)
+        # Match ai.exe. Mixing /MD common-c objects with the app's /MT runtime
+        # leaves __imp_strdup/__imp__aligned_* unresolved and risks allocator
+        # ownership bugs across module boundaries.
+        set_target_properties(moonlight-common-c enet PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 endif()
 
 set(AIMBOT_SOURCES
@@ -365,7 +372,10 @@ else()
 endif()
 
 if(AIMBOT_ENABLE_MOONLIGHT)
-    list(APPEND AIMBOT_SOURCES "${SRC_DIR}/capture/moonlight_gpu_decoder.cpp")
+    list(APPEND AIMBOT_SOURCES
+        "${SRC_DIR}/capture/moonlight_gpu_decoder.cpp"
+        "${SRC_DIR}/capture/moonlight_host_client.cpp"
+        "${SRC_DIR}/capture/moonlight_capture.cpp")
 endif()
 
 add_library(serial_embedded STATIC
@@ -559,6 +569,54 @@ if(AIMBOT_ENABLE_MOONLIGHT)
             MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     endif()
     add_dependencies(moonlight_decode_probe ai)
+
+    add_executable(moonlight_host_probe
+        "${CMAKE_SOURCE_DIR}/tests/moonlight_host_probe.cpp"
+        "${SRC_DIR}/capture/moonlight_host_client.cpp")
+    target_include_directories(moonlight_host_probe PRIVATE
+        "${SRC_DIR}"
+        "${SRC_DIR}/capture"
+        "${_moonlight_include_dir}")
+    target_link_libraries(moonlight_host_probe PRIVATE
+        moonlight-common-c
+        "${_moonlight_library_dir}/libssl.lib"
+        "${_moonlight_library_dir}/libcrypto.lib"
+        "${_moonlight_library_dir}/libexpat.lib")
+    if(MSVC)
+        set_target_properties(moonlight_host_probe PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    add_dependencies(moonlight_host_probe ai)
+
+    add_executable(moonlight_stream_probe
+        "${CMAKE_SOURCE_DIR}/tests/moonlight_stream_probe.cpp"
+        "${SRC_DIR}/capture/moonlight_capture.cpp"
+        "${SRC_DIR}/capture/moonlight_gpu_decoder.cpp"
+        "${SRC_DIR}/capture/moonlight_host_client.cpp")
+    target_include_directories(moonlight_stream_probe PRIVATE
+        "${SRC_DIR}"
+        "${SRC_DIR}/capture"
+        "${_moonlight_include_dir}"
+        "${AIMBOT_OPENCV_INCLUDE_DIR}")
+    target_compile_definitions(moonlight_stream_probe PRIVATE USE_CUDA UNICODE _UNICODE _CONSOLE)
+    target_link_libraries(moonlight_stream_probe PRIVATE
+        moonlight-common-c
+        ${_moonlight_ffmpeg_libraries}
+        "${_moonlight_library_dir}/libssl.lib"
+        "${_moonlight_library_dir}/libcrypto.lib"
+        "${_moonlight_library_dir}/libexpat.lib"
+        "${AIMBOT_OPENCV_LIBRARY}"
+        CUDA::cuda_driver
+        CUDA::cudart
+        d3d11
+        dxgi
+        d3dcompiler
+        ws2_32)
+    if(MSVC)
+        set_target_properties(moonlight_stream_probe PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    add_dependencies(moonlight_stream_probe ai)
 endif()
 
 if(AIMBOT_COPY_RUNTIME_DLLS)

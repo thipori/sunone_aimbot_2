@@ -637,6 +637,7 @@ void TrtDetector::processFrame(
         currentFrame = detection_frame;
         currentSourceFrame = source_frame.empty() ? detection_frame : source_frame;
         currentFrameGpu.release();
+        currentFrameGpuOwner.reset();
         currentFrameTimestamp = (frameTimestamp.time_since_epoch().count() != 0)
             ? frameTimestamp
             : std::chrono::steady_clock::now();
@@ -649,7 +650,8 @@ void TrtDetector::processFrame(
 
 void TrtDetector::processFrameGpu(
     const cv::cuda::GpuMat& frame,
-    std::chrono::steady_clock::time_point frameTimestamp)
+    std::chrono::steady_clock::time_point frameTimestamp,
+    std::shared_ptr<void> frameOwner)
 {
     const auto generation = detectionBuffer.currentGeneration();
     detectionBuffer.withCurrentGeneration(generation, [&] {
@@ -657,6 +659,7 @@ void TrtDetector::processFrameGpu(
         currentFrame.release();
         currentSourceFrame.release();
         currentFrameGpu = frame;
+        currentFrameGpuOwner = std::move(frameOwner);
         currentFrameTimestamp = (frameTimestamp.time_since_epoch().count() != 0)
             ? frameTimestamp
             : std::chrono::steady_clock::now();
@@ -787,6 +790,7 @@ void TrtDetector::inferenceThread()
                 currentFrame.release();
                 currentSourceFrame.release();
                 currentFrameGpu.release();
+                currentFrameGpuOwner.reset();
                 frameReady = false;
                 pendingFrameType = PendingFrameType::None;
             }
@@ -811,6 +815,7 @@ void TrtDetector::inferenceThread()
         cv::Mat frame;
         cv::Mat sourceFrame;
         cv::cuda::GpuMat frameGpu;
+        std::shared_ptr<void> frameGpuOwner;
         std::chrono::steady_clock::time_point frameTimestamp{};
         std::uint64_t frameGeneration = 0;
         PendingFrameType frameType = PendingFrameType::None;
@@ -831,6 +836,8 @@ void TrtDetector::inferenceThread()
                 if (frameType == PendingFrameType::Gpu)
                 {
                     frameGpu = currentFrameGpu;
+                    frameGpuOwner = std::move(currentFrameGpuOwner);
+                    currentFrameGpuOwner.reset();
                     currentFrameGpu.release();
                     currentFrame.release();
                     currentSourceFrame.release();
@@ -840,6 +847,7 @@ void TrtDetector::inferenceThread()
                     frame = std::move(currentFrame);
                     sourceFrame = std::move(currentSourceFrame);
                     currentFrameGpu.release();
+                    currentFrameGpuOwner.reset();
                 }
                 pendingFrameType = PendingFrameType::None;
                 frameReady = false;
