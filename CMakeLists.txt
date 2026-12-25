@@ -254,6 +254,13 @@ if(AIMBOT_ENABLE_MOONLIGHT)
     aimbot_require_file("${_moonlight_library_dir}/libssl.lib" "Moonlight OpenSSL SSL library")
     aimbot_require_file("${_moonlight_library_dir}/libcrypto.lib" "Moonlight OpenSSL crypto library")
     aimbot_require_file("${_moonlight_library_dir}/libexpat.lib" "Moonlight Expat library")
+    aimbot_require_file("${_moonlight_include_dir}/libavcodec/avcodec.h" "Moonlight FFmpeg avcodec headers")
+    aimbot_require_file("${_moonlight_include_dir}/libavutil/avutil.h" "Moonlight FFmpeg avutil headers")
+    aimbot_require_file("${_moonlight_library_dir}/avcodec.lib" "Moonlight FFmpeg avcodec library")
+    aimbot_require_file("${_moonlight_library_dir}/avutil.lib" "Moonlight FFmpeg avutil library")
+    set(_moonlight_ffmpeg_libraries
+        "${_moonlight_library_dir}/avcodec.lib"
+        "${_moonlight_library_dir}/avutil.lib")
 
     # Moonlight's prebuilt package uses lib*.lib names. Point CMake's find
     # modules at those exact files instead of accidentally finding another
@@ -355,6 +362,10 @@ else()
     list(APPEND AIMBOT_SOURCES
         "${SRC_DIR}/detector/dml_detector.cpp"
     )
+endif()
+
+if(AIMBOT_ENABLE_MOONLIGHT)
+    list(APPEND AIMBOT_SOURCES "${SRC_DIR}/capture/moonlight_gpu_decoder.cpp")
 endif()
 
 add_library(serial_embedded STATIC
@@ -471,7 +482,8 @@ if(NOT AIMBOT_USE_CUDA)
 endif()
 
 if(AIMBOT_ENABLE_MOONLIGHT)
-    target_link_libraries(ai PRIVATE moonlight-common-c)
+    target_include_directories(ai PRIVATE "${_moonlight_include_dir}")
+    target_link_libraries(ai PRIVATE moonlight-common-c ${_moonlight_ffmpeg_libraries})
 endif()
 
 target_link_libraries(ai PRIVATE
@@ -521,6 +533,32 @@ if(AIMBOT_USE_CUDA)
     if(EXISTS "${AIMBOT_CUDNN_ROOT}/include/13.1/cudnn.h")
         target_include_directories(ai PRIVATE "${AIMBOT_CUDNN_ROOT}/include/13.1")
     endif()
+endif()
+
+if(AIMBOT_ENABLE_MOONLIGHT)
+    add_executable(moonlight_decode_probe
+        "${CMAKE_SOURCE_DIR}/tests/moonlight_decode_probe.cpp"
+        "${SRC_DIR}/capture/moonlight_gpu_decoder.cpp")
+    target_include_directories(moonlight_decode_probe PRIVATE
+        "${SRC_DIR}"
+        "${SRC_DIR}/capture"
+        "${_moonlight_include_dir}"
+        "${AIMBOT_OPENCV_INCLUDE_DIR}")
+    target_compile_definitions(moonlight_decode_probe PRIVATE USE_CUDA UNICODE _UNICODE _CONSOLE)
+    target_link_libraries(moonlight_decode_probe PRIVATE
+        moonlight-common-c
+        ${_moonlight_ffmpeg_libraries}
+        "${AIMBOT_OPENCV_LIBRARY}"
+        CUDA::cuda_driver
+        CUDA::cudart
+        d3d11
+        dxgi
+        d3dcompiler)
+    if(MSVC)
+        set_target_properties(moonlight_decode_probe PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+    add_dependencies(moonlight_decode_probe ai)
 endif()
 
 if(AIMBOT_COPY_RUNTIME_DLLS)
