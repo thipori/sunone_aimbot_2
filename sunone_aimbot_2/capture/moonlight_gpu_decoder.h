@@ -1,6 +1,7 @@
 #ifndef MOONLIGHT_GPU_DECODER_H
 #define MOONLIGHT_GPU_DECODER_H
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -44,7 +45,9 @@ public:
 
     // Takes the newest unpublished frame. Older unpublished frames are replaced
     // by newer decoded frames rather than allowed to form a latency queue.
-    bool tryTakeFrame(MoonlightGpuFrame& outFrame);
+    bool tryTakeFrame(
+        MoonlightGpuFrame& outFrame,
+        std::chrono::milliseconds timeout = std::chrono::milliseconds(2));
 
     void shutdown();
     bool isInitialized() const;

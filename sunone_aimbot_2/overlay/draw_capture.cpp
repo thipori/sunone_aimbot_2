@@ -384,6 +384,7 @@ void draw_capture_settings()
             OverlayUI::TextRow(("Status: " + uiStatus + (paired ? " (paired)" : "")).c_str());
             if (busy)
                 OverlayUI::TextRow("Working in the background...");
+            OverlayUI::TextRow("Recommended Capture FPS: 0 (use the stream's own pacing).");
 
             int codecIndex = 1;
             if (config.moonlight_video_format == VIDEO_FORMAT_H264)

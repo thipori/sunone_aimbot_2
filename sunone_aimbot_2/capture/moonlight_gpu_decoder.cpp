@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <condition_variable>
 #include <atomic>
 #include <cerrno>
 #include <cstring>
@@ -123,6 +124,7 @@ struct MoonlightGpuDecoder::Impl
 
     std::mutex apiMutex;
     std::mutex publishMutex;
+    std::condition_variable framePublishedCv;
     std::mutex d3dMutex;
 
     int videoFormat = 0;
@@ -622,6 +624,8 @@ struct MoonlightGpuDecoder::Impl
             setError("D3D11/CUDA frame conversion or copy failed");
         }
         slot->writing = false;
+        if (success)
+            framePublishedCv.notify_one();
         return success;
     }
 
@@ -740,9 +744,15 @@ struct MoonlightGpuDecoder::Impl
         return DR_OK;
     }
 
-    bool tryTakeFrame(MoonlightGpuFrame& out)
+    bool tryTakeFrame(MoonlightGpuFrame& out, std::chrono::milliseconds timeout)
     {
-        std::lock_guard<std::mutex> lock(publishMutex);
+        std::unique_lock<std::mutex> lock(publishMutex);
+        if ((!latest.owner || latest.bgra.empty()) && timeout.count() > 0)
+        {
+            framePublishedCv.wait_for(lock, timeout, [this] {
+                return latest.owner != nullptr && !latest.bgra.empty();
+            });
+        }
         if (!latest.owner || latest.bgra.empty())
             return false;
         out = std::move(latest);
@@ -776,6 +786,7 @@ struct MoonlightGpuDecoder::Impl
         poolViews.clear();
         decodeTexture.Reset();
         latest = MoonlightGpuFrame{};
+        framePublishedCv.notify_all();
         for (auto& slot : slots)
             slot.reset();
         conversionConstants.Reset();
@@ -815,9 +826,10 @@ int MoonlightGpuDecoder::submitDecodeUnit(PDECODE_UNIT du)
     return impl_->submitDecodeUnit(du);
 }
 
-bool MoonlightGpuDecoder::tryTakeFrame(MoonlightGpuFrame& outFrame)
+bool MoonlightGpuDecoder::tryTakeFrame(
+    MoonlightGpuFrame& outFrame, std::chrono::milliseconds timeout)
 {
-    return impl_->tryTakeFrame(outFrame);
+    return impl_->tryTakeFrame(outFrame, timeout);
 }
 
 void MoonlightGpuDecoder::shutdown()

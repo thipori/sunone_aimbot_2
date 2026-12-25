@@ -5,6 +5,7 @@
 #include <Windows.h>
 
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <opencv2/opencv.hpp>
 #include <opencv2/core/cuda_stream_accessor.hpp>
@@ -1010,6 +1011,26 @@ void TrtDetector::inferenceThread()
                 lastInferenceTime = std::chrono::duration<double, std::milli>(inferenceMs);
                 lastCopyTime = std::chrono::duration<double, std::milli>(copyMs);
                 lastPostprocessTime = t_post_end - t_post_start;
+
+                if (config.verbose)
+                {
+                    static auto lastDiagTime = std::chrono::steady_clock::time_point{};
+                    if (lastDiagTime.time_since_epoch().count() == 0 ||
+                        t_post_end - lastDiagTime >= std::chrono::seconds(2))
+                    {
+                        lastDiagTime = t_post_end;
+                        const double totalMs = preprocessMs + inferenceMs + copyMs +
+                            std::chrono::duration<double, std::milli>(t_post_end - t_post_start).count();
+                        std::cerr << std::fixed << std::setprecision(3)
+                            << "[DetectorDiag] preprocess=" << preprocessMs
+                            << "ms inference=" << inferenceMs
+                            << "ms copy=" << copyMs
+                            << "ms postprocess=" << lastPostprocessTime.count()
+                            << "ms nms=" << lastNmsTime.count()
+                            << "ms total=" << totalMs
+                            << "ms budget_200fps=5.000ms" << std::endl;
+                    }
+                }
             }
             catch (const std::exception& e)
             {
